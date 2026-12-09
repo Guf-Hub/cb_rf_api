@@ -53,7 +53,7 @@ curl -H "X-API-Key: $KEY" "https://api.example.com/cb_rf/api/v1/currency/convert
 
 ## Установка на сервер
 
-Нужен сервер с Ubuntu 22.04 или 24.04. Для HTTPS ещё домен, направленный на его IP.
+Нужен сервер с Ubuntu 22.04, 24.04 или 26.04. Для HTTPS ещё домен, направленный на его IP. Установка без домена проверена на Ubuntu 26.04; вариант с доменом и сертификатом на живом сервере пока не запускался.
 
 ```bash
 git clone https://github.com/Guf-Hub/cb_rf_api.git
