@@ -37,6 +37,10 @@ if [[ ! -f .env ]]; then
     cp .env.example .env
     chmod 600 .env
     sed -i "s/^API_KEYS=$/API_KEYS=$(openssl rand -hex 24)/" .env
+    grep -q '^API_KEYS=.' .env || {
+        echo "Не удалось записать ключ в .env, API остался бы открытым" >&2
+        exit 1
+    }
     echo "Создан ключ доступа, он в .env (API_KEYS)."
 fi
 

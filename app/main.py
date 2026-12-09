@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 import httpx
@@ -44,6 +45,8 @@ def create_app(
         openapi_url="/cb_rf/openapi.json",
     )
     app.state.settings = settings
+    if not settings.api_keys:
+        logging.getLogger("uvicorn.error").warning("API_KEYS пуст: API открыт без ключа")
 
     if settings.cors_origins:
         app.add_middleware(

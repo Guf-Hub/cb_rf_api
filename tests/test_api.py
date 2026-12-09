@@ -3,6 +3,8 @@ from datetime import date, timedelta
 import pytest
 
 from app import deps
+from app.config import Settings
+from app.main import API_PREFIX
 
 
 @pytest.fixture
@@ -125,12 +127,32 @@ def test_open_access_when_no_keys(client):
     assert client.get("/currency/codes").status_code == 200
 
 
+FIRST, SECOND = "first-key-0123456789", "second-key-0123456789"
+
+
 def test_api_keys(make_client):
-    with make_client(api_keys="first, second") as c:
+    with make_client(api_keys=f"{FIRST}, {SECOND}") as c:
         assert c.get("/currency/codes").status_code == 401
         assert c.get("/currency/codes", headers={"X-API-Key": "wrong"}).status_code == 401
-        assert c.get("/currency/codes", headers={"X-API-Key": "second"}).status_code == 200
+        assert c.get("/currency/codes", headers={"X-API-Key": SECOND}).status_code == 200
         assert c.get("/info").status_code == 200  # /info доступен без ключа
+
+
+def test_every_data_route_needs_key(make_client):
+    with make_client(api_keys=FIRST) as c:
+        paths = [
+            path.removeprefix(API_PREFIX)
+            for path in c.app.openapi()["paths"]
+            if path != f"{API_PREFIX}/info"
+        ]
+        assert len(paths) == 9
+        for path in paths:
+            assert c.get(path).status_code == 401, path
+
+
+def test_short_api_key_is_rejected():
+    with pytest.raises(ValueError, match="16"):
+        Settings(_env_file=None, api_keys="abc,def0123456789abcdef")
 
 
 def test_cors_only_for_configured_origins(make_client):

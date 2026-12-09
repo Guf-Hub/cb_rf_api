@@ -1,6 +1,6 @@
 from typing import Annotated, Any
 
-from pydantic import BeforeValidator
+from pydantic import BeforeValidator, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -22,3 +22,11 @@ class Settings(BaseSettings):
 
     cbr_base_url: str = "https://www.cbr.ru/scripts/"
     cbr_timeout: float = 10.0
+
+    @field_validator("api_keys")
+    @classmethod
+    def _keys_are_long(cls, keys: list[str]) -> list[str]:
+        # Запятая разделяет ключи: опечатка может дать короткий ключ, его легко подобрать.
+        if any(len(key) < 16 for key in keys):
+            raise ValueError("каждый ключ в API_KEYS должен быть не короче 16 символов")
+        return keys
