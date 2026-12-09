@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CB RF API: курсы валют ЦБ РФ, ключевая ставка и БИК в JSON</title>
+<meta name="description" content="Бесплатный open-source REST API поверх открытых данных Банка России: курсы валют на дату и за период, конвертер, ключевая ставка, цены драгметаллов, денежный рынок, поиск банка по БИК. JSON вместо XML в windows-1251. Ставится на свой сервер одной командой.">
+<link rel="canonical" href="https://guf-hub.github.io/cb_rf_api/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="CB RF API: данные ЦБ РФ в JSON">
+<meta property="og:description" content="Курсы валют, конвертер, ключевая ставка, драгметаллы и БИК из открытых данных Банка России. FastAPI, Docker, MIT.">
+<meta property="og:url" content="https://guf-hub.github.io/cb_rf_api/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "CB RF API",
+  "description": "REST API в JSON поверх открытых данных Банка России: курсы валют, конвертер, ключевая ставка, драгметаллы, денежный рынок, справочник БИК.",
+  "codeRepository": "https://github.com/Guf-Hub/cb_rf_api",
+  "programmingLanguage": "Python",
+  "runtimePlatform": "Docker",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://guf-hub.github.io/cb_rf_api/"
+}
+</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>CB RF API</h1>
+  <p class="lead">Данные Банка России в обычном JSON.</p>
+  <p>ЦБ публикует курсы валют, ключевую ставку и справочник БИК в XML в кодировке windows-1251, с запятой в числах и внутренними кодами валют вроде <code>R01235</code>. Этот сервис отдаёт те же данные как <code>{"iso_code": "USD", "value": 80.9734}</code>.</p>
+  <p class="cta">
+    <a class="button" href="https://github.com/Guf-Hub/cb_rf_api">Код на GitHub</a>
+    <a href="https://github.com/Guf-Hub/cb_rf_api#установка-на-сервер">Установка</a>
+  </p>
+  <p class="small">Бесплатно, лицензия MIT. Python 3.13, FastAPI, Docker. Публичного сервера нет: API ставится на ваш сервер.</p>
+</header>
+
+<main>
+  <h2>Что отдаёт</h2>
+  <table>
+    <tr><th>Ручка</th><th>Данные</th></tr>
+    <tr><td><code>/currency/rates/daily</code></td><td>Официальные курсы всех или выбранных валют на дату</td></tr>
+    <tr><td><code>/currency/rates/dynamics</code></td><td>Курсы до 15 валют по дням за период</td></tr>
+    <tr><td><code>/currency/convert</code></td><td>Пересчёт суммы между любыми валютами и рублём по курсу ЦБ</td></tr>
+    <tr><td><code>/currency/codes</code></td><td>Справочник валют с ISO-кодами</td></tr>
+    <tr><td><code>/key-rate</code></td><td>Ключевая ставка по дням</td></tr>
+    <tr><td><code>/metals/dynamics</code></td><td>Учётные цены на золото, серебро, платину и палладий, ₽ за грамм</td></tr>
+    <tr><td><code>/money-market/deposit-rates</code></td><td>Ставки по депозитным операциям ЦБ</td></tr>
+    <tr><td><code>/money-market/balances</code></td><td>Остатки банков на корсчетах в ЦБ</td></tr>
+    <tr><td><code>/banks</code></td><td>Название и ИНН банка по БИК или части названия</td></tr>
+  </table>
+  <p>Все ручки описаны в OpenAPI, Swagger открывается по адресу <code>/cb_rf/docs</code>.</p>
+
+  <h2>Пример</h2>
+  <pre>curl -H "X-API-Key: $KEY" \
+  "https://api.example.com/cb_rf/api/v1/currency/convert?amount=100&amp;from=USD&amp;to=EUR"
+
+{"date": "2026-12-09", "amount": 100.0, "from_code": "USD",
+ "to_code": "EUR", "rate": 0.920386, "result": 92.0386}</pre>
+  <p>В репозитории лежат готовые клиенты: <a href="https://github.com/Guf-Hub/cb_rf_api/blob/main/examples/python_client.py">Python</a> без зависимостей, <a href="https://github.com/Guf-Hub/cb_rf_api/blob/main/examples/javascript.mjs">JavaScript</a>, <a href="https://github.com/Guf-Hub/cb_rf_api/blob/main/examples/curl.sh">curl</a> и <a href="https://github.com/Guf-Hub/cb_rf_api/blob/main/examples/apps_script.gs">Google Apps Script</a> с формулой <code>=CBR_RATE("USD")</code> для Google Таблиц.</p>
+
+  <h2>Установка</h2>
+  <pre>git clone https://github.com/Guf-Hub/cb_rf_api.git
+cd cb_rf_api
+sudo ./deploy/install.sh api.example.com you@example.com</pre>
+  <p>Скрипт для Ubuntu 22.04 и 24.04 ставит Docker, nginx и сертификат Let's Encrypt, создаёт ключ доступа и включает файрвол. Без домена он поднимет API только на <code>127.0.0.1:8000</code>.</p>
+
+  <h2>Как устроено</h2>
+  <ul>
+    <li>Базы данных нет. Каждый запрос идёт в ЦБ, в памяти хранится только справочник валют.</li>
+    <li>Если ЦБ не ответил за три попытки, API возвращает 502, а не пустой список.</li>
+    <li>Доступ по заголовку <code>X-API-Key</code>, nginx ограничивает 10 запросов в секунду с IP.</li>
+    <li>Валюту можно указать ISO-кодом (<code>USD</code>) или кодом ЦБ (<code>R01235</code>).</li>
+  </ul>
+</main>
+
+<footer>
+  Источник данных: <a href="https://www.cbr.ru/development/SXML/">открытые сервисы Банка России</a>. Проект не связан с Банком России.<br>
+  <a href="https://github.com/Guf-Hub">Guf-Hub</a>
+</footer>
+</body>
+</html>
