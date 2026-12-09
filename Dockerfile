@@ -1,35 +1,27 @@
-FROM python:3.12-slim AS python-base
+FROM python:3.13-slim
 
-ENV POETRY_VERSION=1.8.3
-ENV POETRY_HOME=/opt/poetry
-ENV POETRY_VENV=/opt/poetry-venv
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
 
-ENV POETRY_CACHE_DIR=/opt/.cache
-
-FROM python-base AS poetry-base
-
-RUN python3 -m venv $POETRY_VENV \
-    && $POETRY_VENV/bin/pip install -U pip setuptools \
-    && $POETRY_VENV/bin/pip install poetry==${POETRY_VERSION}
-
-FROM python-base AS app
-
-COPY --from=poetry-base ${POETRY_VENV} ${POETRY_VENV}
-ENV PATH="${PATH}:${POETRY_VENV}/bin"
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY poetry.lock pyproject.toml ./
-COPY README.md .
 
-RUN poetry check
-RUN poetry install --no-interaction --no-cache --no-root
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
 
-#COPY ../.. .
-COPY .. .
+COPY app ./app
 
-RUN chmod 755 .
-RUN echo "Europe/Moscow" > /etc/timezone && \
-    dpkg-reconfigure -f noninteractive tzdata
+RUN useradd --system --uid 10001 --no-create-home api
+USER api
 
-#CMD ["poetry", "run", "python", "-m", "main"]
-CMD ["poetry", "run", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "80"]
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+    CMD ["/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/cb_rf/api/v1/info', timeout=3)"]
+
+# Порт 8000 наружу публикует только compose и только на 127.0.0.1: перед сервисом стоит nginx.
+CMD ["/app/.venv/bin/uvicorn", "app.main:create_app", "--factory", \
+     "--host", "0.0.0.0", "--port", "8000", \
+     "--proxy-headers", "--forwarded-allow-ips", "*"]

@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t cb_rf_api .
+      - name: Smoke test
+        run: |
+          docker run -d --name api -p 127.0.0.1:8000:8000 cb_rf_api
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/cb_rf/api/v1/info && exit 0; sleep 1; done
+          docker logs api
+          exit 1
