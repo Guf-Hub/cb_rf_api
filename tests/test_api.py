@@ -2,12 +2,12 @@ from datetime import date, timedelta
 
 import pytest
 
-from app import routes
+from app import deps
 
 
 @pytest.fixture
 def frozen_today(monkeypatch):
-    monkeypatch.setattr(routes, "_today", lambda: date(2026, 12, 9))
+    monkeypatch.setattr(deps, "today", lambda: date(2026, 12, 9))
 
 
 def test_info(client):
@@ -302,3 +302,9 @@ def test_convert_rejects_huge_amount(client):
 def test_default_period_not_before_min_date(client, fake_cbr):
     client.get("/metals/dynamics", params={"date_to": "1992-07-05"})
     assert fake_cbr.requests[-1].url.params["date_req1"] == "01/07/1992"
+
+
+def test_bad_cbr_format_is_not_retried(client, fake_cbr):
+    fake_cbr.daily = b"<html>not xml"
+    assert client.get("/currency/rates/daily").status_code == 502
+    assert len(fake_cbr.requests) == 1

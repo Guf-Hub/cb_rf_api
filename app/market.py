@@ -5,18 +5,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.auth import require_api_key
-from app.routes import CBR, COMMON_ERRORS, DateFrom, DateTo, _period
+from app.deps import CBR, COMMON_ERRORS, Period
 from app.schemas import BankList, CorrBalanceList, DepositRatesList, KeyRateList
 
 router = APIRouter(dependencies=[Depends(require_api_key)], responses=COMMON_ERRORS)
 
 
 @router.get("/key-rate", response_model=KeyRateList, tags=["Key rate"], summary="Ключевая ставка")
-async def get_key_rate(cbr: CBR, date_from: DateFrom = None, date_to: DateTo = None) -> KeyRateList:
+async def get_key_rate(cbr: CBR, dates: Period) -> KeyRateList:
     """Ключевая ставка ЦБ по рабочим дням периода, % годовых.
     Последний элемент — действующая ставка."""
-    date_from, date_to = _period(date_from, date_to)
-    items = await cbr.key_rate(date_from, date_to)
+    items = await cbr.key_rate(*dates)
     return KeyRateList(total=len(items), items=items)
 
 
@@ -26,12 +25,9 @@ async def get_key_rate(cbr: CBR, date_from: DateFrom = None, date_to: DateTo = N
     tags=["Money market"],
     summary="Ставки по депозитным операциям ЦБ",
 )
-async def get_deposit_rates(
-    cbr: CBR, date_from: DateFrom = None, date_to: DateTo = None
-) -> DepositRatesList:
+async def get_deposit_rates(cbr: CBR, dates: Period) -> DepositRatesList:
     """Ставки, по которым ЦБ привлекает деньги банков в депозиты, % годовых, по срокам."""
-    date_from, date_to = _period(date_from, date_to)
-    items = await cbr.deposit_rates(date_from, date_to)
+    items = await cbr.deposit_rates(*dates)
     return DepositRatesList(total=len(items), items=items)
 
 
@@ -41,12 +37,9 @@ async def get_deposit_rates(
     tags=["Money market"],
     summary="Остатки на корсчетах банков в ЦБ",
 )
-async def get_balances(
-    cbr: CBR, date_from: DateFrom = None, date_to: DateTo = None
-) -> CorrBalanceList:
+async def get_balances(cbr: CBR, dates: Period) -> CorrBalanceList:
     """Остатки средств кредитных организаций на корреспондентских счетах в ЦБ по дням."""
-    date_from, date_to = _period(date_from, date_to)
-    items = await cbr.balances(date_from, date_to)
+    items = await cbr.balances(*dates)
     return CorrBalanceList(total=len(items), items=items)
 
 

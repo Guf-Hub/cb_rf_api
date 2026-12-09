@@ -53,8 +53,21 @@ class UnknownCurrency(Exception):
         self.codes = codes
 
 
+def normalize_code(code: str) -> str:
+    return code.strip().upper()
+
+
+def normalize_codes(codes: list[str]) -> list[str]:
+    """Коды без пробелов, в верхнем регистре, без повторов, в исходном порядке."""
+    return list(dict.fromkeys(map(normalize_code, codes)))
+
+
 def _cbr_date(value: date) -> str:
     return value.strftime("%d/%m/%Y")
+
+
+def _cbr_period(date_from: date, date_to: date) -> dict[str, str]:
+    return {"date_req1": _cbr_date(date_from), "date_req2": _cbr_date(date_to)}
 
 
 def _number(text: str | None) -> float:
@@ -80,12 +93,13 @@ def _text(node: ET.Element, tag: str) -> str | None:
 def parse_currencies(root: ET.Element) -> list[Currency]:
     result = []
     for item in root.findall("Item"):
-        if not item.get("ID", "").strip():
+        cb_code = item.get("ID", "").strip()
+        if not cb_code:
             continue
         iso_num = _text(item, "ISO_Num_Code")
         result.append(
             Currency(
-                cb_code=item.get("ID", "").strip(),
+                cb_code=cb_code,
                 iso_num=int(iso_num) if iso_num else None,
                 iso_code=_text(item, "ISO_Char_Code"),
                 name_ru=_text(item, "Name") or "",
@@ -96,33 +110,29 @@ def parse_currencies(root: ET.Element) -> list[Currency]:
     return result
 
 
+def _rate(node: ET.Element, on: date, cb_code: str, iso_code: str | None, name_ru: str | None):
+    return Rate(
+        date=on,
+        cb_code=cb_code,
+        iso_code=iso_code,
+        name_ru=name_ru,
+        nominal=int(_text(node, "Nominal") or 1),
+        value=_number(_text(node, "Value")),
+        unit_rate=_number(_text(node, "VunitRate")),
+    )
+
+
 def parse_daily(root: ET.Element) -> list[Rate]:
-    on = datetime.strptime(root.get("Date", ""), "%d.%m.%Y").date()
+    on = _day(root.get("Date"))
     return [
-        Rate(
-            date=on,
-            cb_code=node.get("ID", ""),
-            iso_code=_text(node, "CharCode"),
-            name_ru=_text(node, "Name"),
-            nominal=int(_text(node, "Nominal") or 1),
-            value=_number(_text(node, "Value")),
-            unit_rate=_number(_text(node, "VunitRate")),
-        )
+        _rate(node, on, node.get("ID", ""), _text(node, "CharCode"), _text(node, "Name"))
         for node in root.findall("Valute")
     ]
 
 
 def parse_dynamics(root: ET.Element, currency: Currency) -> list[Rate]:
     return [
-        Rate(
-            date=datetime.strptime(node.get("Date", ""), "%d.%m.%Y").date(),
-            cb_code=currency.cb_code,
-            iso_code=currency.iso_code,
-            name_ru=currency.name_ru,
-            nominal=int(_text(node, "Nominal") or 1),
-            value=_number(_text(node, "Value")),
-            unit_rate=_number(_text(node, "VunitRate")),
-        )
+        _rate(node, _day(node.get("Date")), currency.cb_code, currency.iso_code, currency.name_ru)
         for node in root.findall("Record")
     ]
 
@@ -136,7 +146,7 @@ def parse_metals(root: ET.Element) -> list[MetalPrice]:
         metal, name_ru = METALS[code]
         result.append(
             MetalPrice(
-                date=datetime.strptime(node.get("Date", ""), "%d.%m.%Y").date(),
+                date=_day(node.get("Date")),
                 code=code,
                 metal=metal,
                 name_ru=name_ru,
@@ -211,8 +221,11 @@ class CBRClient:
         soap_action: str = "",
     ) -> T:
         """GET к XML-сервису (или POST в SOAP) и разбор ответа.
-        Сеть, HTTP-ошибка, битый XML или неожиданный формат — повтор, потом CBRUnavailable."""
+        Сеть, таймаут, 5xx и 429 — повтор. Остальные ошибки HTTP, битый XML
+        и неожиданный формат повтором не лечатся — сразу CBRUnavailable."""
         for attempt in range(RETRIES):
+            if attempt:
+                await asyncio.sleep(RETRY_DELAY * 2 ** (attempt - 1))
             try:
                 if soap is None:
                     response = await self._http.get(path, params=params)
@@ -225,12 +238,15 @@ class CBRClient:
                             "SOAPAction": f'"http://web.cbr.ru/{soap_action}"',
                         },
                     )
+            except httpx.TransportError:
+                continue
+            if response.status_code >= 500 or response.status_code == 429:
+                continue
+            try:
                 response.raise_for_status()
                 return parse(SafeET.fromstring(response.content))
-            except (httpx.HTTPError, ET.ParseError, DefusedXmlException, ValueError):
-                if attempt == RETRIES - 1:
-                    break
-                await asyncio.sleep(RETRY_DELAY * 2**attempt)
+            except (httpx.HTTPStatusError, ET.ParseError, DefusedXmlException, ValueError):
+                break
         raise CBRUnavailable(path)
 
     async def currencies(self) -> list[Currency]:
@@ -257,7 +273,7 @@ class CBRClient:
                 by_iso[iso] = currency
 
         found, unknown = [], []
-        for code in dict.fromkeys(c.strip().upper() for c in codes):
+        for code in normalize_codes(codes):
             currency = by_iso.get(code) or by_cb.get(code)
             if currency:
                 found.append(currency)
@@ -279,29 +295,24 @@ class CBRClient:
                 return await self._xml(
                     "XML_dynamic.asp",
                     lambda root: parse_dynamics(root, currency),
-                    self._period(date_from, date_to) | {"VAL_NM_RQ": currency.cb_code},
+                    _cbr_period(date_from, date_to) | {"VAL_NM_RQ": currency.cb_code},
                 )
 
         results = await asyncio.gather(*(one(c) for c in currencies))
         return [rate for rates in results for rate in rates]
 
     async def metals(self, date_from: date, date_to: date) -> list[MetalPrice]:
-        return await self._xml("xml_metall.asp", parse_metals, self._period(date_from, date_to))
-
-    def _period(self, date_from: date, date_to: date) -> dict[str, str]:
-        return {"date_req1": _cbr_date(date_from), "date_req2": _cbr_date(date_to)}
+        return await self._xml("xml_metall.asp", parse_metals, _cbr_period(date_from, date_to))
 
     async def key_rate(self, date_from: date, date_to: date) -> list[KeyRate]:
         body = KEY_RATE_SOAP.format(date_from=date_from.isoformat(), date_to=date_to.isoformat())
         return await self._xml(SOAP_URL, parse_key_rate, soap=body, soap_action="KeyRateXML")
 
     async def deposit_rates(self, date_from: date, date_to: date) -> list[DepositRates]:
-        return await self._xml(
-            "xml_depo.asp", parse_deposit_rates, self._period(date_from, date_to)
-        )
+        return await self._xml("xml_depo.asp", parse_deposit_rates, _cbr_period(date_from, date_to))
 
     async def balances(self, date_from: date, date_to: date) -> list[CorrBalance]:
-        return await self._xml("XML_ostat.asp", parse_balances, self._period(date_from, date_to))
+        return await self._xml("XML_ostat.asp", parse_balances, _cbr_period(date_from, date_to))
 
     async def banks(self, bic: str | None = None, name: str | None = None) -> list[Bank]:
         # XML_bic.asp понимает name только в windows-1251, в UTF-8 ничего не находит.
