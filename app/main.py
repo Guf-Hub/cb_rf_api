@@ -33,7 +33,10 @@ def create_app(
 
     app = FastAPI(
         title="CB RF API",
-        description="Курсы валют ЦБ РФ в JSON: справочник, курсы на дату, динамика.",
+        description=(
+            "Открытые данные Банка России в JSON: курсы валют и конвертер, ключевая ставка, "
+            "драгметаллы, ставки и остатки денежного рынка, справочник БИК."
+        ),
         version=VERSION,
         lifespan=lifespan,
         docs_url="/cb_rf/docs",

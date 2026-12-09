@@ -54,7 +54,7 @@ def _check_date(value: date | None, name: str) -> None:
     # ЦБ публикует курс на завтра в середине дня, поэтому допускаем +1 день.
     if value is not None and not MIN_DATE <= value <= _today() + timedelta(days=1):
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"{name}: дата должна быть между {MIN_DATE} и завтрашним днём",
         )
 
@@ -63,9 +63,9 @@ def _period(date_from: date | None, date_to: date | None) -> tuple[date, date]:
     _check_date(date_from, "date_from")
     _check_date(date_to, "date_to")
     date_to = date_to or _today()
-    date_from = date_from or date_to - DEFAULT_PERIOD
+    date_from = date_from or max(date_to - DEFAULT_PERIOD, MIN_DATE)
     if date_from > date_to:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "date_from позже date_to")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "date_from позже date_to")
     return date_from, date_to
 
 
@@ -140,7 +140,7 @@ def _unit_rate(rates: dict[str, Rate], code: str) -> float:
 )
 async def convert(
     cbr: CBR,
-    amount: Annotated[float, Query(gt=0, description="Сумма в валюте from")],
+    amount: Annotated[float, Query(gt=0, le=1e12, description="Сумма в валюте from")],
     from_code: Annotated[str, Query(alias="from", description="ISO-код, RUB — рубли")],
     to_code: Annotated[str, Query(alias="to", description="ISO-код, RUB — рубли")],
     on: OnDate = None,

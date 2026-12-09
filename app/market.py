@@ -63,6 +63,6 @@ async def get_banks(
     """Название и ИНН банка по БИК или поиск по части названия.
     Нужен хотя бы один параметр: полный справочник — это 700 записей."""
     if not bic and not name:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Укажите bic или name")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Укажите bic или name")
     items = await cbr.banks(bic, name)
     return BankList(total=len(items), items=items)

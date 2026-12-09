@@ -198,6 +198,9 @@ class CBRClient:
         self._http = http
         self._codes: list[Currency] = []
         self._codes_loaded_at = 0.0
+        self._codes_lock = asyncio.Lock()
+        # Не больше 4 одновременных запросов в ЦБ от одной динамики, чтобы не получить бан по IP.
+        self._dynamics_limit = asyncio.Semaphore(4)
 
     async def _xml[T](
         self,
@@ -231,9 +234,15 @@ class CBRClient:
         raise CBRUnavailable(path)
 
     async def currencies(self) -> list[Currency]:
-        if not self._codes or time.monotonic() - self._codes_loaded_at > CODES_TTL:
-            self._codes = await self._xml("XML_valFull.asp", parse_currencies)
-            self._codes_loaded_at = time.monotonic()
+        async with self._codes_lock:
+            if not self._codes or time.monotonic() - self._codes_loaded_at > CODES_TTL:
+                try:
+                    self._codes = await self._xml("XML_valFull.asp", parse_currencies)
+                except CBRUnavailable:
+                    if not self._codes:
+                        raise
+                    # ЦБ лежит, а справочник почти не меняется: отдаём вчерашний.
+                self._codes_loaded_at = time.monotonic()
         return self._codes
 
     async def resolve(self, codes: list[str]) -> list[Currency]:
@@ -244,7 +253,7 @@ class CBRClient:
             by_cb[currency.cb_code.upper()] = currency
             # У SAR и DEM в справочнике по две записи. Основная: код ЦБ без буквы в конце.
             iso = (currency.iso_code or "").upper()
-            if iso and (iso not in by_iso or currency.cb_code[-1:].isdigit()):
+            if iso and (iso not in by_iso or not by_iso[iso].cb_code[-1:].isdigit()):
                 by_iso[iso] = currency
 
         found, unknown = [], []
@@ -266,11 +275,12 @@ class CBRClient:
         currencies = await self.resolve(codes)
 
         async def one(currency: Currency) -> list[Rate]:
-            return await self._xml(
-                "XML_dynamic.asp",
-                lambda root: parse_dynamics(root, currency),
-                self._period(date_from, date_to) | {"VAL_NM_RQ": currency.cb_code},
-            )
+            async with self._dynamics_limit:
+                return await self._xml(
+                    "XML_dynamic.asp",
+                    lambda root: parse_dynamics(root, currency),
+                    self._period(date_from, date_to) | {"VAL_NM_RQ": currency.cb_code},
+                )
 
         results = await asyncio.gather(*(one(c) for c in currencies))
         return [rate for rates in results for rate in rates]

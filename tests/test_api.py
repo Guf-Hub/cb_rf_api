@@ -281,3 +281,24 @@ def test_bank_name_outside_cp1251_does_not_return_everything(client, fake_cbr):
     body = client.get("/banks", params={"name": "😀😀"}).json()
     assert body == {"total": 0, "items": []}
     assert len(fake_cbr.requests) == sent  # в ЦБ не ходили
+
+
+def test_codes_served_stale_when_cbr_down(client, fake_cbr, monkeypatch):
+    client.get("/currency/codes")
+    monkeypatch.setattr("app.cbr.CODES_TTL", -1)  # справочник протух
+    fake_cbr.down = True
+    response = client.get("/currency/codes")
+    assert response.status_code == 200 and response.json()["total"] > 0
+
+
+def test_convert_rejects_huge_amount(client):
+    for amount in ("inf", "1e308"):
+        response = client.get(
+            "/currency/convert", params={"amount": amount, "from": "USD", "to": "RUB"}
+        )
+        assert response.status_code == 422
+
+
+def test_default_period_not_before_min_date(client, fake_cbr):
+    client.get("/metals/dynamics", params={"date_to": "1992-07-05"})
+    assert fake_cbr.requests[-1].url.params["date_req1"] == "01/07/1992"

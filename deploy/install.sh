@@ -15,6 +15,10 @@ if [[ $EUID -ne 0 ]]; then
     echo "Запустите через sudo: sudo $0 $*" >&2
     exit 1
 fi
+if [[ -n "$DOMAIN" && ! $DOMAIN =~ ^[A-Za-z0-9.-]+$ ]]; then
+    echo "Неверный домен: $DOMAIN" >&2
+    exit 1
+fi
 if [[ -n "$DOMAIN" && -z "$EMAIL" ]]; then
     echo "Для HTTPS нужен email для Let's Encrypt: sudo $0 $DOMAIN you@example.com" >&2
     exit 1
@@ -28,11 +32,10 @@ if [[ -n "$DOMAIN" ]]; then
 fi
 
 echo "==> Настройки (.env)"
+# Ключ создаётся только вместе с .env: пустой API_KEYS в своём .env означает открытый API.
 if [[ ! -f .env ]]; then
     cp .env.example .env
     chmod 600 .env
-fi
-if grep -q '^API_KEYS=$' .env; then
     sed -i "s/^API_KEYS=$/API_KEYS=$(openssl rand -hex 24)/" .env
     echo "Создан ключ доступа, он в .env (API_KEYS)."
 fi
@@ -61,7 +64,6 @@ server {
 }
 EOF
         ln -sf /etc/nginx/sites-available/cb_rf_api /etc/nginx/sites-enabled/cb_rf_api
-        rm -f /etc/nginx/sites-enabled/default
         nginx -t && systemctl reload nginx
         certbot certonly --webroot -w /var/www/certbot -d "$DOMAIN" \
             --email "$EMAIL" --agree-tos --non-interactive
@@ -70,14 +72,17 @@ EOF
     echo "==> nginx"
     sed "s/__DOMAIN__/$DOMAIN/g" deploy/nginx.conf >/etc/nginx/sites-available/cb_rf_api
     ln -sf /etc/nginx/sites-available/cb_rf_api /etc/nginx/sites-enabled/cb_rf_api
-    rm -f /etc/nginx/sites-enabled/default
     nginx -t && systemctl reload nginx
     # После продления сертификата nginx должен его перечитать.
     mkdir -p /etc/letsencrypt/renewal-hooks/deploy
     printf '#!/bin/sh\nsystemctl reload nginx\n' >/etc/letsencrypt/renewal-hooks/deploy/reload-nginx
     chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
 
-    echo "==> Файрвол: открыты только SSH, 80 и 443"
+    echo "==> Файрвол: открыты SSH, 80 и 443"
+    # Порт SSH берём из sshd: если он не 22, правило OpenSSH отрезало бы доступ к серверу.
+    for port in $(sshd -T 2>/dev/null | awk '$1 == "port" {print $2}'); do
+        ufw allow "$port"/tcp
+    done
     ufw allow OpenSSH
     ufw allow 'Nginx Full'
     ufw --force enable
@@ -85,11 +90,12 @@ fi
 
 BASE="http://127.0.0.1:8000"
 [[ -n "$DOMAIN" ]] && BASE="https://$DOMAIN"
-KEY="$(grep '^API_KEYS=' .env | cut -d= -f2 | cut -d, -f1)"
+# Сам ключ не печатаем, чтобы он не остался в истории терминала и логах.
 cat <<EOF
 
 Готово.
   Документация: $BASE/cb_rf/docs
-  Проверка:     curl -H "X-API-Key: $KEY" "$BASE/cb_rf/api/v1/currency/rates/daily?code=USD"
+  Проверка:     KEY=\$(grep '^API_KEYS=' .env | cut -d= -f2 | cut -d, -f1)
+                curl -H "X-API-Key: \$KEY" "$BASE/cb_rf/api/v1/currency/rates/daily?code=USD"
 Ключ хранится в .env. Новый ключ: допишите его в API_KEYS через запятую и выполните docker compose up -d.
 EOF
