@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Установка cb_rf_api на чистый сервер Ubuntu 22.04/24.04.
+# Установка cb_rf_api на чистый сервер Ubuntu 22.04, 24.04 или 26.04.
 #
 #   sudo ./deploy/install.sh                          # только API на 127.0.0.1:8000
 #   sudo ./deploy/install.sh api.example.com me@example.com   # + nginx, HTTPS, файрвол
